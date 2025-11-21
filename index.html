@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Contact Manager (Frontend)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;background:#f4f6f8;margin:0;padding:20px}
+    .card{max-width:960px;margin:0 auto;background:#fff;padding:18px;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,0.06)}
+    h1{margin:0 0 8px;font-size:22px}
+    form{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    input{padding:8px;border-radius:6px;border:1px solid #ccd;padding-left:10px;font-size:14px}
+    button{padding:9px 12px;border-radius:6px;border:0;cursor:pointer}
+    .btn-primary{background:#0b74ff;color:#fff}
+    .btn-muted{background:#e9eef8;color:#222}
+    .actions{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+    table{width:100%;border-collapse:collapse;margin-top:8px}
+    th,td{padding:10px;border-bottom:1px solid #eef; text-align:left;font-size:14px}
+    thead th{background:#0b74ff;color:#fff;border-bottom:none}
+    .small{font-size:13px;color:#666}
+    .btn-edit{background:#5cb85c;color:#fff;padding:6px 8px;border-radius:6px}
+    .btn-del{background:#ff5c5c;color:#fff;padding:6px 8px;border-radius:6px}
+    @media(max-width:700px){form{flex-direction:column}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Contact Manager (Web UI)</h1>
+    <p class="small">This UI talks to your C++ backend at <code>http://localhost:8080</code></p>
+
+    <form id="contactForm">
+      <input id="name" placeholder="Name" required />
+      <input id="phone" placeholder="Phone" required />
+      <input id="email" placeholder="Email" required />
+      <button class="btn-primary" id="submitBtn" type="submit">Add Contact</button>
+      <button type="button" class="btn-muted" id="clearBtn">Clear</button>
+    </form>
+
+    <div class="actions">
+      <div><input id="search" placeholder="Search by name or phone" /></div>
+      <div><button id="refreshBtn" class="btn-muted">Refresh</button></div>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th style="width:60px">ID</th><th>Name</th><th>Phone</th><th>Email</th><th style="width:170px">Actions</th></tr>
+      </thead>
+      <tbody id="tbody">
+        <!-- rows -->
+      </tbody>
+    </table>
+
+    <p class="small" id="status" style="margin-top:10px;color:#666">Status: idle</p>
+  </div>
+
+<script>
+const API = 'http://localhost:8080';
+
+const form = document.getElementById('contactForm');
+const nameIn = document.getElementById('name');
+const phoneIn = document.getElementById('phone');
+const emailIn = document.getElementById('email');
+const tbody = document.getElementById('tbody');
+const status = document.getElementById('status');
+const search = document.getElementById('search');
+const refreshBtn = document.getElementById('refreshBtn');
+const clearBtn = document.getElementById('clearBtn');
+
+let editId = null;
+
+function setStatus(msg, err=false){
+  status.textContent = 'Status: ' + msg;
+  status.style.color = err ? '#c94444' : '#666';
+}
+
+async function loadContacts(query=''){
+  try{
+    setStatus('loading contacts...');
+    const url = query ? `${API}/contacts/search?q=${encodeURIComponent(query)}` : `${API}/contacts`;
+    const res = await fetch(url);
+    if(!res.ok) throw new Error('Failed to load');
+    const data = await res.json();
+    renderTable(data);
+    setStatus('loaded ' + data.length + ' contacts');
+  }catch(e){
+    setStatus('error loading contacts: '+e.message, true);
+    console.error(e);
+  }
+}
+
+function renderTable(list){
+  tbody.innerHTML = '';
+  if(!list || list.length === 0){
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td colspan="5" style="text-align:center;color:#666">No contacts yet</td>';
+    tbody.appendChild(tr);
+    return;
+  }
+  list.forEach(c=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${c.id}</td>
+      <td>${escapeHtml(c.name)}</td>
+      <td>${escapeHtml(c.phone)}</td>
+      <td>${escapeHtml(c.email)}</td>
+      <td>
+        <button class="btn-edit" data-id="${c.id}">Edit</button>
+        <button class="btn-del" data-id="${c.id}">Delete</button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function escapeHtml(s){ return (s+'').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+
+form.addEventListener('submit', async e=>{
+  e.preventDefault();
+  const name = nameIn.value.trim(), phone = phoneIn.value.trim(), email = emailIn.value.trim();
+  if(!name||!phone||!email){ alert('Fill all fields'); return; }
+  try{
+    setStatus(editId? 'updating...' : 'adding...');
+    if(editId===null){
+      const res = await fetch(`${API}/contacts`, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({name,phone,email})
+      });
+      if(!res.ok) throw new Error('Add failed');
+      await res.json();
+    } else {
+      const res = await fetch(`${API}/contacts/${editId}`, {
+        method:'PUT', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({name,phone,email})
+      });
+      if(!res.ok) throw new Error('Update failed');
+      editId = null;
+      submitBtn.textContent = 'Add Contact';
+    }
+    form.reset();
+    await loadContacts(search.value.trim());
+  }catch(err){
+    console.error(err);
+    setStatus('error: '+err.message, true);
+    alert('Error: ' + err.message);
+  }
+});
+
+tbody.addEventListener('click', async (ev)=>{
+  const t = ev.target;
+  if(t.matches('.btn-del')){
+    const id = t.dataset.id;
+    if(!confirm('Delete contact #'+id+'?')) return;
+    try{
+      setStatus('deleting...');
+      const res = await fetch(`${API}/contacts/${id}`, { method: 'DELETE' });
+      if(!res.ok) throw new Error('Delete failed');
+      await loadContacts(search.value.trim());
+    }catch(err){
+      setStatus('error: '+err.message, true);
+      alert('Delete failed');
+    }
+  } else if(t.matches('.btn-edit')){
+    const id = t.dataset.id;
+    // find row data (we will call API or read from table)
+    const row = t.closest('tr');
+    nameIn.value = row.children[1].textContent;
+    phoneIn.value = row.children[2].textContent;
+    emailIn.value = row.children[3].textContent;
+    editId = id;
+    submitBtn.textContent = 'Update Contact';
+    setStatus('editing id '+id);
+  }
+});
+
+refreshBtn.addEventListener('click', ()=> loadContacts(search.value.trim()));
+clearBtn.addEventListener('click', ()=> { form.reset(); editId=null; submitBtn.textContent='Add Contact'; setStatus('idle'); });
+
+search.addEventListener('input', ()=> {
+  // small debounce
+  clearTimeout(search._timer);
+  search._timer = setTimeout(()=> loadContacts(search.value.trim()), 250);
+});
+
+// initial load
+window.addEventListener('load', ()=> loadContacts());
+</script>
+</body>
+</html>
